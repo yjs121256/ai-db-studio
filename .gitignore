@@ -13,3 +13,7 @@ venv/
 .vscode/
 .pytest_cache/
 .DS_Store
+bin/
+obj/
+*.user
+!LinkStudio-Windows.zip

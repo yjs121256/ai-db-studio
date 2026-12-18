@@ -55,9 +55,10 @@ export default function ({parentElement:root, setTriggerValue}) {
     if(method!=="텐핑 탭 로드") stop();
     const next=readRates(text);
     if(!next.length){clear("‘오늘 단가 12,345원’ 형식과 상품명이 있는 목록을 복사하세요.");return;}
-    if(stamp!==time||mode!==method)el("query").value="";
+    if(mode!==method)el("query").value="";
     list=next;mode=method;stamp=time;
-    sessionStorage.setItem(key,JSON.stringify({list,stamp,mode}));render();
+    if(method!=="자동 동기화") sessionStorage.setItem(key,JSON.stringify({list,stamp,mode}));
+    render();
   }
   try {
     const saved=JSON.parse(sessionStorage.getItem(key));
@@ -84,6 +85,35 @@ export default function ({parentElement:root, setTriggerValue}) {
     load(msg.text,"텐핑 탭 로드",msg.time);
   };
   window.addEventListener("linkstudio-rates",receive);
+  const native=window.chrome?.webview;
+  let desktopTimer, previous="", lastReply=Date.now();
+  function receiveNative(event){
+    const msg=event.data;
+    if(!box.isConnected || msg?.kind!=="linkstudio.rates.v1")return;
+    lastReply=Date.now();
+    el("sync").parentElement.hidden=true;
+    el("sync").parentElement.style.display="none";
+    el("clear").hidden=true;
+    el("hint").textContent="Windows 개인 연결 · 텐핑 홈 5분 자동 갱신 · 이 창에서만 표시";
+    if(msg.state!=="ok"||!msg.text||!Number.isSafeInteger(msg.time)){
+      previous="";
+      clear(msg.state==="paused"?"자동 동기화가 중지되었습니다.":"텐핑 참여 목록 대기 중 · 왼쪽에서 로그인하거나 텐핑 홈을 여세요.");
+      return;
+    }
+    if(msg.time===stamp && msg.text===previous)return;
+    previous=msg.text;
+    load(msg.text,"자동 동기화",msg.time);
+    sessionStorage.removeItem(key);
+  }
+  if(native && typeof native.postMessage==="function"){
+    native.addEventListener("message",receiveNative);
+    const read=()=>{
+      if(Date.now()-lastReply>20000 && mode==="자동 동기화")clear("Windows 앱 응답 대기 중");
+      native.postMessage("linkstudio.rates.v1");
+    };
+    read();
+    desktopTimer=setInterval(read,5000);
+  }
   const expire=setInterval(()=>{if(stamp && Date.now()-stamp>=600000)render()},10000);
-  return ()=>{clearInterval(timer);clearInterval(expire);window.removeEventListener("linkstudio-rates",receive);delete box.dataset.ready};
+  return ()=>{clearInterval(desktopTimer);native?.removeEventListener?.("message",receiveNative);clearInterval(timer);clearInterval(expire);window.removeEventListener("linkstudio-rates",receive);delete box.dataset.ready};
 }

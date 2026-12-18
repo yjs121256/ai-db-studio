@@ -149,11 +149,15 @@ def apply_rate():
 
 def personal_rates():
     st.markdown("#### 텐핑 · 내 계정 단가")
-    st.caption("로그인한 텐핑 참여 목록에서 상품명부터 오늘 단가까지 복사해 아래에 붙여넣으세요. 여러 건을 함께 넣을 수 있습니다.")
+    if desktop:
+        st.caption("왼쪽 텐핑 홈에 로그인하세요. 참여 목록을 5분마다 새로고침합니다. 동기화 중지는 창 상단에서 가능합니다.")
+    else:
+        st.link_button("Windows 자동 동기화 앱 받기 · ZIP", "https://github.com/yjs121256/ai-db-studio/raw/main/LinkStudio-Windows.zip")
+        st.caption("Chrome 확장 없이 자동 연결하려면 압축을 풀고 LinkStudio.exe를 실행하세요. 일반 브라우저에서는 텐핑 목록을 복사해 붙여넣을 수도 있습니다.")
     widget = st.components.v2.component("tenping_personal", html="""
     <section id="panel">
       <div class="actions"><input id="paste" autocomplete="off" placeholder="텐핑 목록 붙여넣기 (Ctrl+V)" aria-label="텐핑 목록 붙여넣기"><button id="sync">열린 탭 연결</button></div>
-      <small id="hint">자동 연결은 아래 Chrome 확장 설치 후 사용할 수 있습니다.</small>
+      <small id="hint">Windows 앱에서는 자동으로 연결됩니다. 열린 Chrome 탭 연결은 기존 확장 사용자용입니다.</small>
       <p id="status" role="status"></p>
       <div id="tools" hidden>
         <div class="actions"><input id="query" placeholder="상품명 검색" aria-label="상품명 검색">
@@ -174,7 +178,9 @@ def personal_rates():
     """, js=Path(__file__).with_name("tenping.js").read_text(encoding="utf-8-sig"))
     widget(key="private_ten", on_pick_change=apply_rate)
     st.caption("목록은 이 브라우저 탭 안에서만 처리하며 10분 후 만료됩니다. 붙여넣은 시각은 제휴사 갱신 시각과 다를 수 있습니다.")
-    with st.expander("열린 탭 연결 · Chrome 확장 설치 방법"):
+    if desktop:
+        return
+    with st.expander("기존 사용자용 · Chrome 확장 설치 방법"):
         st.write("압축을 풀고 Chrome 확장 프로그램 관리에서 개발자 모드 → 압축해제된 확장 프로그램을 로드합니다 → 압축을 푼 폴더를 선택하세요. 텐핑 홈과 이 앱을 같은 창에서 다시 열고 ‘열린 탭 연결’을 누르세요.")
         st.caption("텐핑 홈의 표시된 상품명·오늘 단가·잔여량을 읽습니다. 로그인 정보나 쿠키는 읽지 않습니다. 원본 탭은 직접 새로고침하세요.")
         buf = BytesIO()
@@ -186,9 +192,11 @@ def personal_rates():
 
 
 def show_official(source):
-    st.caption("외부 사이트 원본입니다. 로그인은 공식 사이트 새 창에서만 진행하세요.")
+    if source == DB:
+        st.caption("외부 사이트 원본입니다. 로그인은 공식 사이트 새 창에서만 진행하세요.")
     if source == TEN:
-        st.link_button("텐핑 참여 목록 열기 ↗", SITES[TEN])
+        if not desktop:
+            st.link_button("텐핑 참여 목록 열기 ↗", SITES[TEN])
         personal_rates()
         return
     st.link_button(f"{source} 공식 목록 새 창에서 열기 ↗", SITES[source])
@@ -249,7 +257,8 @@ S.setdefault("cid", "home")
 cid = S.cid
 name = DATA[cid][0]
 key = setting("GEMINI_API_KEY")
-source = S.setdefault("market", DB)
+desktop = st.query_params.get("desktop") == "tenping"
+source = S.setdefault("market", TEN if desktop else DB)
 feed = setting("DBSENSE_CSV_URL" if source == DB else "TENPING_CSV_URL")
 enabled = bool(feed) or (source == DB and str(setting("DBSENSE_PUBLISH_APPROVED")).lower() == "true")
 st.html("""<style>.block-container{padding-top:3.5rem;max-width:880px}
@@ -267,7 +276,7 @@ with board:
     st.subheader("CPA 캠페인 단가")
     st.radio("플랫폼", [DB, TEN], horizontal=True, key="market")
     rows = {}
-    if enabled:
+    if enabled and not (desktop and source == TEN):
         rows = render_market(source, feed)
         st.link_button("공식 목록에서 확인 ↗", SITES[source])
     if not rows and board.open:
