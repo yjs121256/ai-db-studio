@@ -104,6 +104,12 @@ if "go" in st.query_params:
     st.stop()
 
 
+if st.query_params.get("beta") == "1":
+    from studio_beta import render
+    render()
+    st.stop()
+
+
 @st.cache_data(ttl=60, show_spinner=False, max_entries=8)
 def prices(source, feed):
     raw = read_source(feed or DB_LIST)
@@ -272,6 +278,8 @@ with st.container(key="banner"):
     st.caption("LINK STUDIO    /    링크공방     ·     " + ("AI 연결 설정됨" if key else "데모 모드"))
     st.header("첫 캠페인부터 공유까지")
     st.write(f"선택 업종　{name}　 ·　 {source}")
+if not desktop:
+    st.markdown("**[월간 성과표 열기 ↗](?beta=1)**　채널별 실제 입금과 비용을 무료로 비교하세요.")
 board, builder, writer, calc = st.tabs(TABS, key="nav", on_change="rerun")
 with board:
     st.subheader("CPA 캠페인 단가")
@@ -420,3 +428,5 @@ with calc:
     with st.container(border=True):
         st.markdown("**스튜디오 요금제　월 29,000원**")
         st.caption("요금제 시뮬레이션입니다. 실제 결제나 청구는 없습니다.")
+        if not desktop:
+            st.markdown("[실제 성과 계산 및 유료 베타 문의 ↗](?beta=1)")
