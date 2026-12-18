@@ -1,0 +1,15 @@
+.env*
+.streamlit/secrets.toml
+**/secrets.toml
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.log
+*.pem
+*.key
+*.zip
+*.sqlite*
+.vscode/
+.pytest_cache/
+.DS_Store
