@@ -87,3 +87,12 @@ python -m venv .venv
 방문자 이름과 전화번호를 입력받거나 DB에 저장하지 않습니다. 설문 선택은 Streamlit 세션에서 처리됩니다. 번호 검사와 동의 실습은 제작자 화면의 가상 선택지만 브라우저에서 처리하며 실제 동의 증빙이나 유효번호 인증이 아닙니다. 실제 개인정보 입력과 동의는 외부 사이트에서 진행합니다. 호스팅 로그, 제휴사의 처리 방식과 필수 고지 사항도 별도로 확인하세요.
 
 [개인정보 보호법 제17조](https://www.law.go.kr/LSW/lsSideInfoP.do?docCls=jo&joBrNo=00&joNo=0017&lsiSeq=283839&urlMode=lsScJoRltInfoR)를 참고하세요. 광고 표시를 유지하고 채널별 상업 게시 제한, 의료·법률 광고 규정, 캠페인별 사전 심의와 허용 소재를 확인하세요. 문구 필터만으로 법적 준수나 승인이 보장되지는 않습니다. 회원 인증, 결제, 실제 예약 발행은 포함되지 않습니다.
+
+### PC를 끈 상태에서 사용하는 개인 시세판
+
+cloud/rates.js는 별도로 허가받은 HTTPS CSV 공급원이 필요합니다. 텐핑 홈 주소나 홍보 URL로는 동작하지 않습니다. Windows 앱의 로그인 상태를 가져오지 않습니다. 공급원은 위 CSV 형식과 최신 시각을 제공해야 합니다. 고객 정보가 없는 캠페인 메타데이터만 연결하세요.
+
+1. cloud에서 npm ci 및 npm test를 실행하고 Cloudflare Wrangler로 로그인합니다. wrangler.jsonc의 RATES 바인딩에 Workers KV를 연결하고 배포합니다.
+2. Worker Secrets에 FEED_URL, 필요시 FEED_TOKEN(Bearer), READ_TOKEN(무작위 32바이트의 소문자 16진수 64자리)을 등록합니다. 인증값은 저장소에 넣지 마세요.
+3. Streamlit Secrets에 TENPING_PRIVATE_ENDPOINT를 https://작업이름.계정이름.workers.dev/rates 형식으로 지정합니다. 텐핑 탭에서 개인 조회 키로 READ_TOKEN을 입력합니다. 이 키는 Streamlit 서버를 통해 해당 Worker에 전달됩니다. 공개용 TENPING_CSV_URL과 구분하세요.
+4. 5분 간격으로 예약되며 성공 시 최신 목록만 KV에 600초 보관합니다. 실패해도 이전 원본 시각을 갱신하지 않습니다. KV 전파와 화면 갱신 지연이 있을 수 있습니다. 예약 로그와 X-Synced-At, 원본 갱신 시각을 각각 대조하세요. 테스트용 가상 시계 결과만으로 실제 배포를 판정할 수 없습니다.

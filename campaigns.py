@@ -5,6 +5,7 @@ from datetime import datetime, timezone, timedelta
 from io import StringIO
 from urllib.parse import urlsplit, parse_qs
 from urllib.request import urlopen
+from http.client import HTTPSConnection
 
 from bs4 import BeautifulSoup
 
@@ -15,6 +16,27 @@ SITES = {DB: "https://dbsense.kr/m/sub/camp/camp_cpa.html", TEN: "https://tenpin
 DB_LIST = "https://dbsense.kr/pc/camp/camp_cpa.html"
 TOPICS = {"home": "인테리어", "dental": "임플란트", "car": "장기렌[트터]",
           "water": "정수기", "law": "개인회생"}
+
+
+def private_rates(endpoint, token):
+    if not re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev/rates", endpoint):
+        raise ValueError("Unexpected endpoint")
+    if not re.fullmatch(r"[0-9a-f]{64}", token):
+        raise ValueError("Invalid token")
+    conn = HTTPSConnection(urlsplit(endpoint).hostname, timeout=6)
+    try:
+        conn.request("GET", "/rates", headers={"Authorization": "Bearer " + token})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Unavailable")
+        stamp = datetime.fromisoformat(response.getheader("X-Synced-At").replace("Z", "+00:00"))
+        raw = response.read(500001)
+        now = datetime.now(KST)
+        if len(raw) > 500000 or not timedelta() <= now - stamp < timedelta(minutes=10):
+            raise ValueError("Stale")
+        return parse_feed(raw.decode("utf-8-sig"), now), stamp.astimezone(KST)
+    finally:
+        conn.close()
 
 
 def read_source(url):

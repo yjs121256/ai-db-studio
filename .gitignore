@@ -17,3 +17,7 @@ bin/
 obj/
 *.user
 !LinkStudio-Windows.zip
+node_modules/
+.wrangler/
+.dev.vars*
+*.secrets.json

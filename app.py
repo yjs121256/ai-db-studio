@@ -6,7 +6,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlsplit, unquote_plus
-from campaigns import DB, TEN, DB_LIST, SITES, parse_db, parse_feed, read_source
+from campaigns import DB, TEN, DB_LIST, SITES, parse_db, parse_feed, read_source, private_rates
 
 import pandas as pd
 import streamlit as st
@@ -112,9 +112,9 @@ def prices(source, feed):
     return data, now
 
 
-def render_market(source, feed):
+def render_market(source, feed, token=None):
     try:
-        rows, fetched = prices(source, feed)
+        rows, fetched = private_rates(feed, token) if token else prices(source, feed)
         rows = [r for r in rows if "updated" not in r or
                 datetime.now(KST) - r["updated"] <= timedelta(minutes=10)]
         if not rows:
@@ -122,7 +122,8 @@ def render_market(source, feed):
     except Exception:
         st.warning("최신 단가를 확인하지 못했습니다. 공식 목록에서 확인하세요.")
         return {}
-    st.caption(f"{source} · {fetched:%m/%d %H:%M:%S} KST 조회 · 기본 CPA 단가, 추가 보너스 제외")
+    label = "클라우드 수집" if token else "조회"
+    st.caption(f"{source} · {fetched:%m/%d %H:%M:%S} KST {label} · 기본 CPA 단가, 추가 보너스 제외")
     frame = pd.DataFrame([{"캠페인": r["name"], "건당 단가": r["price"],
                            "잔여": r["remaining"], "전일 대비": r["change"],
                            "기준 시각": r.get("updated", fetched).strftime("%H:%M:%S")} for r in rows])
@@ -276,8 +277,15 @@ with board:
     st.subheader("CPA 캠페인 단가")
     st.radio("플랫폼", [DB, TEN], horizontal=True, key="market")
     rows = {}
+    cloud_token = None
+    if source == TEN and not desktop and setting("TENPING_PRIVATE_ENDPOINT"):
+        cloud_token = st.text_input("개인 시세판 조회 키", type="password", key="cloud_read_key",
+                                    help="링크공방 전용 키만 입력하세요. 텐핑 비밀번호는 입력하지 마세요.")
+        if cloud_token:
+            feed = setting("TENPING_PRIVATE_ENDPOINT")
+            enabled = True
     if enabled and not (desktop and source == TEN):
-        rows = render_market(source, feed)
+        rows = render_market(source, feed, cloud_token)
         st.link_button("공식 목록에서 확인 ↗", SITES[source])
     if not rows and board.open:
         show_official(source)
