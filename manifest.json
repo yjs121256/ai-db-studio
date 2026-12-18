@@ -1,0 +1,10 @@
+{
+  "manifest_version":3,
+  "name":"링크공방 · 텐핑 단가 연결",
+  "version":"1.0.0",
+  "description":"열어 둔 텐핑 캠페인 목록에서 상품명, 단가와 잔여량을 내 링크공방 탭에 표시합니다.",
+  "permissions":["scripting"],
+  "host_permissions":["https://tenping.kr/*"],
+  "background":{"service_worker":"rates-worker.js"},
+  "content_scripts":[{"matches":["https://ai-db-studio.streamlit.app/*"],"all_frames":true,"js":["rates-content.js"]}]
+}

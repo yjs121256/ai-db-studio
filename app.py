@@ -1,4 +1,7 @@
 import base64
+from pathlib import Path
+from zipfile import ZipFile
+from io import BytesIO
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -128,10 +131,66 @@ def render_market(source, feed):
     return {r["code"]: r for r in rows}
 
 
+def apply_rate():
+    picked = S.get("private_ten", {}).get("pick")
+    if not isinstance(picked, dict):
+        return
+    topic, amount, stamp = (picked.get(k) for k in ("topic", "price", "stamp"))
+    if (S.market != TEN or not isinstance(topic, str) or topic not in DATA or
+            type(amount) is not int or not 1 <= amount <= 10000000 or
+            type(stamp) is not int or not -10 <= datetime.now(KST).timestamp()-stamp/1000 < 600):
+        return
+    S.cid = topic
+    S[f"rate_{TEN}_{topic}"] = amount
+    S[f"p_{TEN}_{topic}_{amount}"] = amount
+    S.ten_selection = (topic, amount, stamp)
+    S.nav = TABS[3]
+
+
+def personal_rates():
+    st.markdown("#### 텐핑 · 내 계정 단가")
+    st.caption("로그인한 텐핑 참여 목록에서 상품명부터 오늘 단가까지 복사해 아래에 붙여넣으세요. 여러 건을 함께 넣을 수 있습니다.")
+    widget = st.components.v2.component("tenping_personal", html="""
+    <section id="panel">
+      <div class="actions"><input id="paste" autocomplete="off" placeholder="텐핑 목록 붙여넣기 (Ctrl+V)" aria-label="텐핑 목록 붙여넣기"><button id="sync">열린 탭 연결</button></div>
+      <small id="hint">자동 연결은 아래 Chrome 확장 설치 후 사용할 수 있습니다.</small>
+      <p id="status" role="status"></p>
+      <div id="tools" hidden>
+        <div class="actions"><input id="query" placeholder="상품명 검색" aria-label="상품명 검색">
+        <select id="topic" aria-label="적용할 업종"><option value="home">인테리어 견적</option><option value="dental">임플란트 상담</option><option value="car">장기렌트</option><option value="water">정수기 렌탈</option><option value="law">개인회생 상담</option></select>
+        <button id="clear">목록 지우기</button></div>
+        <small>적용할 업종을 선택하세요. 단가 적용 시 해당 업종과 금액, 시각만 계산기에 전달합니다.</small>
+        <div id="items"></div>
+      </div>
+    </section>""", css="""
+    section{border:1px solid #82999455;border-radius:14px;padding:14px;font:15px/1.5 system-ui;color:var(--st-text-color)}
+    .actions,.item{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    input,select,button{padding:9px 10px;border:1px solid #82999477;border-radius:9px;font:inherit;min-width:0}
+    input{flex:1;min-width:110px}button{background:#0e6657;color:white;cursor:pointer}
+    button:disabled{opacity:.5;cursor:default}small{display:block;margin:6px 0;opacity:.8}
+    p{font-weight:600;margin:8px 0}.item{padding:10px 0;border-top:1px solid #82999455}
+    .item span{flex:1;min-width:135px;overflow-wrap:anywhere}.item b{color:#10967d}
+    #items{max-height:340px;overflow:auto}.item button{font-size:13px}
+    """, js=Path(__file__).with_name("tenping.js").read_text(encoding="utf-8-sig"))
+    widget(key="private_ten", on_pick_change=apply_rate)
+    st.caption("목록은 이 브라우저 탭 안에서만 처리하며 10분 후 만료됩니다. 붙여넣은 시각은 제휴사 갱신 시각과 다를 수 있습니다.")
+    with st.expander("열린 탭 연결 · Chrome 확장 설치 방법"):
+        st.write("압축을 풀고 Chrome 확장 프로그램 관리에서 개발자 모드 → 압축해제된 확장 프로그램을 로드합니다 → 압축을 푼 폴더를 선택하세요. 텐핑 홈과 이 앱을 같은 창에서 다시 열고 ‘열린 탭 연결’을 누르세요.")
+        st.caption("텐핑 홈의 표시된 상품명·오늘 단가·잔여량을 읽습니다. 로그인 정보나 쿠키는 읽지 않습니다. 원본 탭은 직접 새로고침하세요.")
+        buf = BytesIO()
+        with ZipFile(buf, "w") as archive:
+            for file in ("manifest.json", "rates-content.js", "rates-worker.js"):
+                archive.write(Path(__file__).with_name(file), file)
+        st.download_button("Chrome 확장 ZIP 다운로드", buf.getvalue(), "link-studio-tenping.zip",
+                           mime="application/zip", on_click="ignore")
+
+
 def show_official(source):
     st.caption("외부 사이트 원본입니다. 로그인은 공식 사이트 새 창에서만 진행하세요.")
     if source == TEN:
-        st.info("텐핑은 비로그인 목록에 단가를 표시하지 않습니다. 로그인해도 브라우저의 쿠키 설정에 따라 새 창에서만 보일 수 있습니다.")
+        st.link_button("텐핑 참여 목록 열기 ↗", SITES[TEN])
+        personal_rates()
+        return
     st.link_button(f"{source} 공식 목록 새 창에서 열기 ↗", SITES[source])
     refresh = st.toggle("공식 목록 5분마다 다시 열기", value=True, key="auto_"+source)
 
@@ -322,7 +381,12 @@ with calc:
     visitors = st.slider("월 방문자 수", 0, 50000, 1500, 100)
     conversion = st.slider("신청 전환율 (%)", 0.0, 20.0, 2.0, 0.1)
     approval = st.slider("신청 중 승인율 (%)", 0, 100, 60)
-    st.caption(f"{source} · {name} · " + (selected["name"] if selected else "직접 입력"))
+    imported = S.get("ten_selection")
+    from_ten = source == TEN and imported and imported[:2] == (cid, price)
+    if from_ten and datetime.now(KST).timestamp()-imported[2]/1000 >= 600:
+        st.warning("가져온 단가가 만료되었습니다. 시세판에서 다시 가져오세요.")
+        price = None
+    st.caption(f"{source} · {name} · " + (selected["name"] if selected else "오늘 단가 가져오기" if from_ten else "직접 입력"))
     amount = st.number_input("건당 단가 (원)", 1, 10000000, price, placeholder="확인한 금액 입력",
                              key=f"p_{source}_{cid}_{price}")
     if amount is None:
