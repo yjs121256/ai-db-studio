@@ -20,10 +20,10 @@ gh auth setup-git --hostname github.com || exit /b 1
 if not exist .git git init -b main
 if not exist .git exit /b 1
 git branch --show-current | findstr /x main >nul || exit /b 1
-git add -- app.py requirements.txt README.md .gitignore backup.cmd test_app.py || exit /b 1
+git add -- app.py campaigns.py requirements.txt README.md .gitignore backup.cmd test_app.py || exit /b 1
 git diff --cached --quiet
 if errorlevel 1 (
-  git -c user.name="Link Studio" -c user.email="link-studio@users.noreply.github.com" commit -m "Update CPA bridge MVP" -- app.py requirements.txt README.md .gitignore backup.cmd test_app.py || exit /b 1
+  git -c user.name="Link Studio" -c user.email="link-studio@users.noreply.github.com" commit -m "Update CPA bridge MVP" -- app.py campaigns.py requirements.txt README.md .gitignore backup.cmd test_app.py || exit /b 1
 )
 git remote get-url origin >nul 2>&1
 if errorlevel 1 (

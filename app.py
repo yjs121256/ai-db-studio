@@ -2,10 +2,8 @@ import base64
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from html import escape
-from io import BytesIO
 from urllib.parse import parse_qsl, urlencode, urlsplit, unquote_plus
-from urllib.request import urlopen
+from campaigns import DB, TEN, DB_LIST, SITES, parse_db, parse_feed, read_source
 
 import pandas as pd
 import streamlit as st
@@ -13,13 +11,13 @@ import streamlit as st
 st.set_page_config(page_title="링크공방 | CPA 스튜디오", page_icon="🪴", layout="centered")
 S = st.session_state
 TABS = ["🔥 DB 시세판", "🚀 브릿지 생성", "✍️ 홍보·예약", "💰 수익·요금제"]
-# 이름, 예시 단가, 전일 대비 원화, 난이도, 승인 팁, 비교 항목
+# 이름, 난이도, 승인 팁, 비교 항목
 DATA = {
-    "home": ("인테리어 견적", 35000, 2000, "보통", "시공 가능 지역과 최소 공사 범위를 확인하세요.", "자재비와 철거비"),
-    "dental": ("임플란트 상담", 50000, -3000, "어려움", "의료광고 심의 여부와 허용 소재를 먼저 확인하세요.", "상담 절차와 비용 항목"),
-    "car": ("장기렌트", 42000, 1000, "보통", "개인·법인 대상과 계약 기간 조건을 구분하세요.", "선납금과 총 납부액"),
-    "water": ("정수기 렌탈", 18000, 0, "쉬움", "기존 가입자와 중복 신청 제외 기간을 확인하세요.", "관리 주기와 약정 기간"),
-    "law": ("개인회생 상담", 65000, -2000, "어려움", "승인 예측을 피하고 허용된 상담 안내만 사용하세요.", "상담 비용과 준비 서류"),
+    "home": ("인테리어 견적", "보통", "시공 가능 지역과 최소 공사 범위를 확인하세요.", "자재비와 철거비"),
+    "dental": ("임플란트 상담", "어려움", "의료광고 심의 여부와 허용 소재를 먼저 확인하세요.", "상담 절차와 비용 항목"),
+    "car": ("장기렌트", "보통", "개인·법인 대상과 계약 기간 조건을 구분하세요.", "선납금과 총 납부액"),
+    "water": ("정수기 렌탈", "쉬움", "기존 가입자와 중복 신청 제외 기간을 확인하세요.", "관리 주기와 약정 기간"),
+    "law": ("개인회생 상담", "어려움", "승인 예측을 피하고 허용된 상담 안내만 사용하세요.", "상담 비용과 준비 서류"),
 }
 CHANNELS = {"blog": "네이버 블로그", "threads": "스레드·릴스", "daangn": "당근·커뮤니티"}
 AD = "[광고] 이 링크로 상담이 접수되면 게시자가 수수료를 받을 수 있습니다."
@@ -103,16 +101,50 @@ if "go" in st.query_params:
     st.stop()
 
 
-@st.cache_data(ttl=60, show_spinner=False)
-def prices(feed):
-    with urlopen(feed, timeout=4) as res:
-        df = pd.read_csv(BytesIO(res.read(65536)), index_col="id")
-    if len(df) != len(DATA) or set(df.index) != set(DATA):
-        raise ValueError
-    result = {k: (int(df.at[k, "price"]), int(df.at[k, "change"])) for k in DATA}
-    if any(not 0 < p <= 10000000 or abs(d) > 10000000 for p, d in result.values()):
-        raise ValueError
-    return result, datetime.now(KST).strftime("%H:%M:%S")
+@st.cache_data(ttl=60, show_spinner=False, max_entries=8)
+def prices(source, feed):
+    raw = read_source(feed or DB_LIST)
+    now = datetime.now(KST)
+    data = parse_feed(raw, now) if feed else parse_db(raw)
+    return data, now
+
+
+def render_market(source, feed):
+    try:
+        rows, fetched = prices(source, feed)
+        rows = [r for r in rows if "updated" not in r or
+                datetime.now(KST) - r["updated"] <= timedelta(minutes=10)]
+        if not rows:
+            raise ValueError
+    except Exception:
+        st.warning("최신 단가를 확인하지 못했습니다. 공식 목록에서 확인하세요.")
+        return {}
+    st.caption(f"{source} · {fetched:%m/%d %H:%M:%S} KST 조회 · 기본 CPA 단가, 추가 보너스 제외")
+    frame = pd.DataFrame([{"캠페인": r["name"], "건당 단가": r["price"],
+                           "잔여": r["remaining"], "전일 대비": r["change"],
+                           "기준 시각": r.get("updated", fetched).strftime("%H:%M:%S")} for r in rows])
+    st.dataframe(frame, hide_index=True, width="stretch",
+                 column_config={"건당 단가": st.column_config.NumberColumn(format="localized")})
+    return {r["code"]: r for r in rows}
+
+
+def show_official(source):
+    st.caption("외부 사이트 원본입니다. 로그인은 공식 사이트 새 창에서만 진행하세요.")
+    if source == TEN:
+        st.info("텐핑은 비로그인 목록에 단가를 표시하지 않습니다. 로그인해도 브라우저의 쿠키 설정에 따라 새 창에서만 보일 수 있습니다.")
+    st.link_button(f"{source} 공식 목록 새 창에서 열기 ↗", SITES[source])
+    refresh = st.toggle("공식 목록 5분마다 다시 열기", value=True, key="auto_"+source)
+
+    @st.fragment(run_every=300 if refresh else None)
+    def panel():
+        ts = S.setdefault("opened_"+source, datetime.now(KST))
+        if refresh and (datetime.now(KST) - ts).total_seconds() >= 299:
+            ts = S["opened_"+source] = datetime.now(KST)
+        st.caption(f"원본 열기 요청 {ts:%H:%M:%S} KST · 아래 화면이 비면 새 창을 이용하세요.")
+        # Force a fresh browser navigation, without sending session cookies to this server.
+        with st.container(key=f"src_{source}_{ts.timestamp():.0f}"):
+            st.iframe(SITES[source], height=530, alt=source + " 공식 캠페인 목록")
+    panel()
 
 
 def select_campaign(k):
@@ -158,16 +190,9 @@ S.setdefault("cid", "home")
 cid = S.cid
 name = DATA[cid][0]
 key = setting("GEMINI_API_KEY")
-rates = {k: v[1:3] for k, v in DATA.items()}
-status = "교육용 예시 단가 · 실제 지급액은 제휴사에서 확인하세요."
-feed = setting("PRICE_CSV_URL")
-if feed:
-    try:
-        rates, stamp = prices(feed)
-        status = f"운영자 CSV 조회 {stamp} KST · 60초 캐시 · 새로고침 시 확인"
-    except Exception:
-        status = "피드 연결 실패 · 교육용 예시 단가로 표시 중"
-price = rates[cid][0]
+source = S.setdefault("market", DB)
+feed = setting("DBSENSE_CSV_URL" if source == DB else "TENPING_CSV_URL")
+enabled = bool(feed) or (source == DB and str(setting("DBSENSE_PUBLISH_APPROVED")).lower() == "true")
 st.html("""<style>.block-container{padding-top:3.5rem;max-width:880px}
 h1,h2,h3,p{word-break:keep-all}
 .st-key-banner{background:linear-gradient(115deg,#102e36,#09574e);border-radius:20px;padding:22px 26px}
@@ -177,28 +202,53 @@ h1,h2,h3,p{word-break:keep-all}
 with st.container(key="banner"):
     st.caption("LINK STUDIO    /    링크공방     ·     " + ("AI 연결 설정됨" if key else "데모 모드"))
     st.header("첫 캠페인부터 공유까지")
-    st.write(f"선택한 캠페인　 {name}　 ·　 승인 1건당 {price:,}원")
-    st.caption(status)
+    st.write(f"선택 업종　{name}　 ·　 {source}")
 board, builder, writer, calc = st.tabs(TABS, key="nav", on_change="rerun")
 with board:
-    st.subheader("실시간 DB 시세판" if feed and "조회" in status else "DB 시세판 · 샘플")
-    st.caption("변동액은 전일 대비입니다. 난이도와 팁은 입문자용 참고 정보입니다.")
-    for k, (label, _, _, level, tip, _) in DATA.items():
-        p, diff = rates[k]
+    st.subheader("CPA 캠페인 단가")
+    st.radio("플랫폼", [DB, TEN], horizontal=True, key="market")
+    rows = {}
+    if enabled:
+        rows = render_market(source, feed)
+        st.link_button("공식 목록에서 확인 ↗", SITES[source])
+    if not rows and board.open:
+        show_official(source)
+    if enabled and board.open:
+        @st.fragment(run_every=65)
+        def poll():
+            if "last_market_run" in S and (datetime.now(KST) - S.last_market_run).total_seconds() >= 60:
+                S.last_market_run = datetime.now(KST)
+                st.rerun()
+            S.setdefault("last_market_run", datetime.now(KST))
+        poll()
+    st.markdown("#### 내 캠페인 설정")
+    st.caption("공식 목록에서 확인한 기본 단가만 입력하세요. 직접 입력한 값은 이 세션에서만 사용됩니다.")
+    for k, (label, level, tip, _) in DATA.items():
         with st.container(border=True):
-            a, b = st.columns([3, 2], vertical_alignment="center")
-            a.markdown(f"**{label}**　·　{level}")
-            a.caption(tip)
-            b.metric("승인 단가", f"{p:,}원", f"{diff:+,}원" if diff else "보합")
+            st.markdown(f"**{label}**　·　{level}")
+            st.caption(tip)
+            options = [code for code, row in rows.items() if row["topic"] == k]
+            if options:
+                st.selectbox("단가 적용 대상", [""] + options,
+                             format_func=lambda code: f'{rows[code]["name"]} · {rows[code]["price"]:,}원' if code else "직접 입력",
+                             key=f"pick_{source}_{k}")
+            chosen = S.get(f"pick_{source}_{k}")
+            if chosen not in options:
+                st.number_input(f"{label} 건당 단가 (원)", min_value=1, max_value=10000000, value=None,
+                                placeholder="미확인", key=f"rate_{source}_{k}")
             st.button("이 캠페인으로 내 머신 만들기", key=k, width="stretch",
                       on_click=select_campaign, args=(k,), type="primary" if k == cid else "secondary")
+    st.caption("난이도와 팁은 입문자용 참고 정보입니다. 잔여량과 채널 제한은 제휴사에서 확인하세요.")
+
+selected = rows.get(S.get(f"pick_{source}_{cid}"))
+price = selected["price"] if selected else S.get(f"rate_{source}_{cid}")
 
 base = (setting("PUBLIC_URL") or st.context.url or "http://localhost:8501").split("?")[0].rstrip("/") + "/"
 with builder:
     st.subheader(f"{name} 브릿지 만들기")
     st.caption("공개용 HTTPS 홍보 링크만 입력하세요. 주소는 공유 링크에서 복원 가능합니다. 이름·전화번호·비밀키 입력 금지.")
     url = st.text_input("내 CPA 홍보 링크", placeholder="https://example.com/offer?ref=demo",
-                        key="link_" + cid, max_chars=1500).strip()
+                        key="link_" + source + cid, max_chars=1500).strip()
     try:
         valid_url(url)
     except ValueError:
@@ -272,15 +322,20 @@ with calc:
     visitors = st.slider("월 방문자 수", 0, 50000, 1500, 100)
     conversion = st.slider("신청 전환율 (%)", 0.0, 20.0, 2.0, 0.1)
     approval = st.slider("신청 중 승인율 (%)", 0, 100, 60)
-    amount = st.number_input("건당 단가 (원)", 0, 10000000, price, key=f"p_{cid}_{price}")
-    count = visitors * conversion * approval / 10000
-    gross = round(count * amount)
-    fee = 29000
-    a, b = st.columns(2)
-    a.metric("예상 월 지급액", f"{gross:,}원")
-    b.metric("구독료 회수 배수", f"{gross / fee:,.2f}배")
-    st.write(f"예상 승인 {count:,.1f}건　·　구독료 차감 후 {gross-fee:,}원")
-    st.caption("월 방문자 × 전환율 × 승인율 × 단가 기준입니다. 세금·기타 비용 제외, 실제 수익은 달라질 수 있습니다.")
+    st.caption(f"{source} · {name} · " + (selected["name"] if selected else "직접 입력"))
+    amount = st.number_input("건당 단가 (원)", 1, 10000000, price, placeholder="확인한 금액 입력",
+                             key=f"p_{source}_{cid}_{price}")
+    if amount is None:
+        st.info("단가를 확인한 후 입력하면 수익과 구독료 회수 배수를 계산합니다.")
+    else:
+        count = visitors * conversion * approval / 10000
+        gross = round(count * amount)
+        fee = 29000
+        a, b = st.columns(2)
+        a.metric("예상 월 지급액", f"{gross:,}원")
+        b.metric("구독료 회수 배수", f"{gross / fee:,.2f}배")
+        st.write(f"예상 승인 {count:,.1f}건　·　구독료 차감 후 {gross-fee:,}원")
+        st.caption("월 방문자 × 전환율 × 승인율 × 단가 기준입니다. 세금·기타 비용 제외, 실제 수익은 달라질 수 있습니다.")
     with st.container(border=True):
         st.markdown("**스튜디오 요금제　월 29,000원**")
         st.caption("요금제 시뮬레이션입니다. 실제 결제나 청구는 없습니다.")
