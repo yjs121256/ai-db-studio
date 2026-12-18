@@ -1,0 +1,1 @@
+{"name":"linkstudio-rates","private":true,"type":"module","scripts":{"test":"node --test rates.test.js"},"dependencies":{"papaparse":"5.7.2"}}
