@@ -5,8 +5,9 @@ from urllib.parse import quote, urlencode
 
 import streamlit as st
 
+from studio_settlement import CHANNELS, SHARED, settle, template
+
 PRICE = 29_000
-CHANNELS = ("네이버 블로그", "스레드·릴스", "당근·커뮤니티")
 COLUMNS = ("신청 건수", "승인 건수", "입금액(원)", "직접비(원)")
 INBOX = "yjs121256@gmail.com"
 
@@ -54,6 +55,55 @@ def show_interest():
         st.caption(f"메일 앱이 열리지 않으면 {INBOX}로 ‘링크공방 유료 베타 참여 문의’를 보내세요. 고객 정보와 계정 비밀번호는 보내지 마세요.")
 
 
+def retain_inputs():
+    # Streamlit removes the widget state when an alternate view hides manual fields.
+    for i in range(len(CHANNELS)):
+        for j in range(len(COLUMNS)):
+            key = f"perf_{i}_{j}"
+            if key in st.session_state:
+                st.session_state[key] = st.session_state[key]
+
+
+def settlement_view():
+    st.subheader("실입금과 비용 대조")
+    st.write("한 달치 실입금에서 환불, 채널별 직접비, 월 공통비를 뺍니다. 지급명세액은 입금 확인에만 씁니다.")
+    st.download_button("정산 양식 받기", template(), "linkstudio-template.csv",
+                       mime="text/csv", on_click="ignore")
+    with st.expander("양식 작성 방법"):
+        st.write("하루에 채널별 한 줄로 합산하세요. 날짜는 YYYY-MM-DD, 모든 금액은 원 단위 정수로 적습니다. 빈칸은 0으로 채우세요.")
+        st.write("지급명세액에는 입금받을 금액을, 실입금액에는 실제 수령액을 적으세요. 미입금 승인 금액은 수익에 포함되지 않습니다.")
+        st.write("별도로 지급한 환불액과 광고비 등을 적습니다. 실입금액에서 이미 차감된 수수료나 환불은 다시 빼지 마세요.")
+        st.write("공통비는 월 한 줄만 사용하세요. 도구 이용료, 인건비, 세금 등 실제로 낸 공통 비용을 비용 칸에 합산합니다. 없으면 0을 유지하세요.")
+    st.caption("파일은 계산을 위해 서버에 전송됩니다. 개인정보와 계좌 정보가 없는 합계 전용 양식만 사용하세요. 입력값은 문의 메일에 들어가지 않습니다.")
+    file = st.file_uploader("익명 집계 CSV 한 개 · 최대 64KB", type=["csv"],
+                            key="settlement_csv", max_upload_size=1)
+    if file is None:
+        return
+    try:
+        month = settle(file.getvalue())
+    except ValueError as err:
+        st.error(str(err))
+        return
+    total = month.total
+    st.subheader(f"{month.period} 입금 기준 결과")
+    a, b, c = st.columns(3)
+    a.metric("실입금 합계", f"{total.received:,}원")
+    b.metric("환불 및 비용", f"{total.refunds + total.costs:,}원")
+    c.metric("입력 기준 순수익", f"{total.net:,}원")
+    shared = month.channels[SHARED].costs
+    st.caption(f"환불 {total.refunds:,}원 · 직접비 {total.costs - shared:,}원 · 공통비 {shared:,}원")
+    if month.unmatched:
+        st.warning("실입금과 지급명세가 다른 채널이 있습니다. 입금 시기, 지급 보류, 명세 누락을 확인하세요.")
+    elif total.received:
+        st.success("입력한 채널별 지급명세액과 실입금액이 일치합니다.")
+    st.table([{"채널": name, "지급명세": f"{b.statement:,}", "실입금": f"{b.received:,}",
+               "입금 차이": f"{b.difference:+,}" if b.difference else "0",
+               "비용 차감 후": f"{b.net:,}"} for name, b in month.channels.items()])
+    st.caption("표의 단위는 원입니다. 입금 차이는 실입금에서 지급명세액을 뺀 금액입니다. 입력하지 않은 비용과 가상 구독료는 차감하지 않습니다.")
+    st.download_button("월별 정산 결과 CSV 저장", month.export(), f"linkstudio-{month.period}.csv",
+                       mime="text/csv", on_click="ignore")
+
+
 def render():
     st.html("""<style>.block-container{max-width:900px;padding-top:3rem}
     h1,h2,h3,p{word-break:keep-all}
@@ -64,18 +114,19 @@ def render():
     with st.container(key="hero"):
         st.caption("LINK STUDIO    /    월간 성과표")
         st.header("어느 채널에서 얼마가 남았나요?")
-        st.write("이번 달 입금에서 직접비를 빼고, 구독료를 부담한다면 얼마가 남을지 비교해 보세요.")
+        st.write("채널별 성과를 비교하거나 정산 파일로 한 달의 실제 입금과 비용을 확인하세요.")
+    mode = st.radio("계산 방식", ("직접 입력", "CSV 정산"), horizontal=True)
+    if mode == "CSV 정산":
+        retain_inputs()
+        settlement_view()
+        show_interest()
+        return
     st.subheader("채널별 성과")
     st.write("신청과 승인은 같은 달에 신청한 건을 기준으로 입력하세요. 입금은 신청 시기와 관계없이 이번 달에 실제로 받은 금액입니다.")
     st.caption("합계 숫자만 입력하세요. 이름·전화번호·계정 정보는 받지 않습니다. 채널 간 비용은 한 번만 반영하고, 미사용 채널은 0으로 두세요.")
     demo = st.toggle("가상 예시로 사용해 보기", value=False)
     if demo:
-        # Streamlit drops keys for hidden widgets unless the session retains them.
-        for i in range(len(CHANNELS)):
-            for j in range(len(COLUMNS)):
-                key = f"perf_{i}_{j}"
-                if key in st.session_state:
-                    st.session_state[key] = st.session_state[key]
+        retain_inputs()
         st.info("가상 예시를 보고 있습니다. 실제 입력값과 분리되며 실적이나 수익 전망이 아닙니다.")
         numbers = [(21, 12, 60000, 15000), (8, 4, 20000, 5300), (4, 1, 0, 2000)]
     else:
